@@ -16,12 +16,12 @@ open_list = ['T0001', 'T10001', 'T10011', 'T11000', 'T10110']
 
 openmax_conf = np.zeros((21, 21))
 NCHANNELS = 1
-NCLASSES = 20
-encoder = joblib.load('../model/label_encoder_close.joblib')
+NCLASSES = 21
+encoder = joblib.load('../model/label_encoder_unknown.joblib')
 label_allow_list = list(encoder.classes_)
 all_list = label_allow_list + open_list
 # all_list = np.append(label_allow_list, 'T10001')
-all_list1 = np.append(label_allow_list, 'unknowns')
+all_list1 = label_allow_list
 # eucos euclidean cosine
 distance_type = 'euclidean'
 alpharank = 3
@@ -34,7 +34,7 @@ CK = 0
 
 def query_weibull(label_name, weibull_model):
     category_weibull = []
-    category_weibull += [weibull_model[label_name]['mean_vec'][0]]
+    category_weibull += [weibull_model[label_name]['mean_vec']]
     category_weibull += [weibull_model[label_name]['distances']]
     category_weibull += [weibull_model[label_name]['weibull_model']]
     return category_weibull
@@ -61,16 +61,16 @@ def computeOpenMaxProbability(openmax_fc8, openmax_score_u):
     return modified_scores
 
 
-def recalibrate_scores(weibull_model, label_list, score, logits, feature):
+def recalibrate_scores(weibull_model, label_list, softmax, logits, feature):
     """
     使用OpenMax重新校准分数
     """
-    ranked_list = score.argsort().ravel()[::-1]
+    ranked_list = softmax.argsort().ravel()[::-1]
     alpha_weights = [((alpharank + 1) - i) / float(alpharank) for i in range(1, alpharank + 1)]
-    ranked_alpha = np.zeros(20)
+    # alpha_weights = [1, 0.5, 0.5]
+    ranked_alpha = np.zeros(21)
     for i in range(len(alpha_weights)):
         ranked_alpha[ranked_list[i]] = alpha_weights[i]
-
     openmax_fc8, openmax_score_u = [], []
     for channel in range(NCHANNELS):
         channel_feature = feature
@@ -78,24 +78,20 @@ def recalibrate_scores(weibull_model, label_list, score, logits, feature):
         openmax_fc8_channel = []
         openmax_fc8_unknown = []
         for label_id in range(NCLASSES):
-            category_weibull = query_weibull(label_list[label_id], weibull_model)
-            if distance_type == 'euclidean':
-                channel_distance = spd.euclidean(channel_feature, category_weibull[0])
-            elif distance_type == 'cosine':
-                channel_distance = spd.cosine(channel_feature, category_weibull[0])
-            elif distance_type == 'mashi':
-                mav = category_weibull[0]
-                dist_matrix = category_weibull[-1]
-                x = [channel_feature - mav]
-                channel_distance = np.sqrt(np.matmul(np.matmul(x, dist_matrix), np.transpose(x))).diagonal()[0]
+            if label_id == 20:
+                openmax_fc8_channel += [channel_logits[label_id] * (1 - ranked_alpha[label_id])]
+                openmax_fc8_unknown += [channel_logits[label_id] * ranked_alpha[label_id]]
             else:
-                print('distance_type error', distance_type)
-                return
-            wscore = category_weibull[2][channel].w_score(channel_distance)
-
-            modified_fc8_score = channel_logits[label_id] * (1 - wscore * ranked_alpha[label_id])
-            openmax_fc8_channel += [modified_fc8_score]
-            openmax_fc8_unknown += [channel_logits[label_id] - modified_fc8_score]
+                category_weibull = query_weibull(label_list[label_id], weibull_model)
+                if distance_type == 'euclidean':
+                    channel_distance = spd.euclidean(channel_feature, category_weibull[0][0])
+                else:
+                    print('distance_type error', distance_type)
+                    return
+                wscore = category_weibull[2][channel].w_score(channel_distance)
+                modified_fc8_score = channel_logits[label_id] * (1 - wscore * ranked_alpha[label_id])
+                openmax_fc8_channel += [modified_fc8_score]
+                openmax_fc8_unknown += [channel_logits[label_id] - modified_fc8_score]
         openmax_fc8 += [openmax_fc8_channel]
         openmax_score_u += [openmax_fc8_unknown]
     openmax_fc8 = np.array(openmax_fc8)
@@ -107,7 +103,7 @@ def recalibrate_scores(weibull_model, label_list, score, logits, feature):
 
 
 def apply_openmax_to_sample(softmax, logits, feature):
-    with open('../model/weibull_model.pkl', 'rb') as f:
+    with open('../model/weibull_model_gan.pkl', 'rb') as f:
         weibull_model = pickle.load(f)
 
     openmax = recalibrate_scores(weibull_model, label_allow_list, softmax, logits, feature)
@@ -118,27 +114,34 @@ if __name__ == "__main__":
     predict_label_list = []
     true_label_list = []
     for label in all_list:
-        file_path = f'../openmax_data/openmax_SupTransResNet/data/{label}_data.mat'
+        if label == 'unknowns':
+            continue
+        file_path = f'../openmax_data/openmax_gan_SupTransResNet/data/{label}_data.mat'
         if label not in label_allow_list:
-            true_label = 'unknowns'
+            label = 'unknowns'
+            softmax_list = loadmat(file_path)['logits']
             logits_list = loadmat(file_path)['logits']
             feature_list = loadmat(file_path)['logits']
         else:
-            true_label = label
+            softmax_list = loadmat(file_path)['logits']
             logits_list = loadmat(file_path)['logits']
             feature_list = loadmat(file_path)['logits']
-        for i, logits in enumerate(logits_list):
+        for i, softmax in enumerate(softmax_list):
+            logits = logits_list[i]
+
             logits_min = np.min(logits)
             logits_max = np.max(logits)
             logits = (logits - logits_min) / (logits_max - logits_min)
             feature = feature_list[i]
-            openmax = apply_openmax_to_sample(logits, logits, feature)
+            openmax = apply_openmax_to_sample(softmax, logits, feature)
             predict_label = np.argmax(openmax)
-
-            if predict_label == 20:
+            if predict_label == 21:
                 predict_label = 'unknowns'
             else:
                 predict_label = encoder.inverse_transform([predict_label])[0]
+            true_label = label
+            predict_label_list.append(predict_label)
+            true_label_list.append(true_label)
 
             if true_label != 'unknowns':
                 # 已知类别
@@ -155,8 +158,6 @@ if __name__ == "__main__":
                 else:
                     FK += 1  # 错误识别为已知
 
-            predict_label_list.append(predict_label)
-            true_label_list.append(true_label)
             openmax_conf += confusion_matrix([true_label], [predict_label], labels=all_list1)
 
     # openmax处理
@@ -169,19 +170,18 @@ if __name__ == "__main__":
     plt.xlabel('Predicted labels')
     plt.ylabel('True labels')
     plt.title('Normalized Confusion Matrix')
-    filename = os.path.join(save_folder, 'openmax.png')
+    filename = os.path.join(save_folder, 'openmax_gan.png')
     plt.savefig(filename, dpi=300, bbox_inches='tight')
 
     # 计算分类报告
     report = classification_report(true_label_list, predict_label_list, target_names=all_list1, digits=4)
     print("openmax Report:")
     print(report)
-
-    TKR = CK / (TK + FU)
-    TUR = TU / (TU + FK)
+    TAK = CK / (TK + FU)
+    UAK = TU / (TU + FK)
     KP = CK / (TK + FK)
     UP = TU / (TU + FU)
-    print('TKR:', TKR)
-    print('TUR:', TUR)
+    print('TAK:', TAK)
+    print('UAK:', UAK)
     print('KP:', KP)
     print('UP:', UP)
