@@ -32,6 +32,8 @@ def set_seed(seed):
 my_seed = 42
 set_seed(my_seed)
 parser = argparse.ArgumentParser()
+parser.add_argument("--group", type=int, choices=[1, 2], default=2)
+parser.add_argument("--log_dir", default='../log')
 # 新增条件类别数量参数，比如MNIST数据集有10类数字
 parser.add_argument("--n_classes", type=int, default=10, help="number of classes for conditional information")
 parser.add_argument("--n_epochs", type=int, default=200, help="number of epochs of training")
@@ -45,7 +47,7 @@ parser.add_argument("--lambda_gp", type=float, default=10, help="gradient penalt
 opt = parser.parse_args()
 print(opt)
 
-encoder = joblib.load('../model/label_encoder_2.joblib')
+encoder = joblib.load(f'../model/label_encoder_{opt.group}.joblib')
 label_allow_list = encoder.classes_
 path_to_files = '../data/stft_30w_clean/*'
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -103,7 +105,8 @@ optimizer_D = torch.optim.RMSprop(discriminator.parameters(), lr=opt.lr)
 cuda = True if torch.cuda.is_available() else False
 Tensor = torch.cuda.FloatTensor if cuda else torch.FloatTensor
 # 设置日志保存
-csv_file = open('../log/cDCGAN.csv', 'w', newline='')
+os.makedirs(opt.log_dir, exist_ok=True)
+csv_file = open(os.path.join(opt.log_dir, f'cDCGAN_group{opt.group}.csv'), 'w', newline='')
 fieldnames = ['epoch', 'g_loss', 'd_loss', 'gradient_penalty', 'epoch_time', 'real_validity', 'fake_validity']
 writer_csv = csv.DictWriter(csv_file, fieldnames=fieldnames)
 writer_csv.writeheader()
@@ -211,6 +214,6 @@ for epoch in range(opt.n_epochs):
         print(f"Error writing to CSV: {e}")
 
     # 保存模型
-    torch.save(generator.state_dict(), f'../model/generator_model2.pth')
-    torch.save(discriminator.state_dict(), f'../model/discriminator_model2.pth')
+    torch.save(generator.state_dict(), f'../model/generator_model{opt.group}.pth')
+    torch.save(discriminator.state_dict(), f'../model/discriminator_model{opt.group}.pth')
 

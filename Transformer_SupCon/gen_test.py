@@ -23,14 +23,14 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 print(device)
 path_to_files =  config.get('general', 'path_to_gen_all')
 encoder = joblib.load(config.get('general', 'path_to_encoder'))
-label_allow_list = ['T1110', 'T10010', 'T10000','T10111']
+label_allow_list = ['T1110', 'T10010', 'T10000','T10111'] # 只读取以下四类生成样本
 batch_size = config.getint('general', 'batch_size_for_test')
 num_classes = config.getint('general', 'num_classes')
 input_shape = config.get('general', 'input_shape')
 input_shape = ast.literal_eval(input_shape)
 conf = np.zeros((num_classes, num_classes))
 base_dir = config.get('general', 'path_to_gen')
-label_list = ['T10101', 'T10111', 'T1110']
+label_list = ['T10101', 'T10111', 'T1110'] # 误分类样本的预测类别必须属于以下三类
 
 def set_dataloader():
     # 生成测试数据
@@ -119,7 +119,14 @@ if __name__ == '__main__':
     predict_label_list = np.concatenate(predict_label_list, axis=0)
     true_label_list = np.concatenate(true_label_list, axis=0)
     # 计算分类报告
-    report = classification_report(true_label_list, predict_label_list, target_names=encoder.classes_, digits=4)
+    report = classification_report(
+        true_label_list,
+        predict_label_list,
+        labels=encoder.classes_,
+        target_names=encoder.classes_,
+        digits=4,
+        zero_division=0,
+    )
     print("Classification Report:")
     print(report)
     print('error nums:', index)
